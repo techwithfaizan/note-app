@@ -1,4 +1,4 @@
-const CACHE = 'note-app-v3';
+const CACHE = 'note-app-v4';
 const FILES = ['./index.html','./app.js','./manifest.json','./privacy.html',
   './icon-192.png','./icon-512.png','./icon-maskable-512.png'];
 self.addEventListener('install', e => {
