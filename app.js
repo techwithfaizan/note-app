@@ -16,7 +16,7 @@ const NOTES = [
   { value: 500,  hi: 'पाँच सौ रुपये', hue: [80, 160], satMin: 0.05 },
   { value: 2000, hi: 'दो हज़ार रुपये', hue: [300, 340], satMin: 0.20 },
 ];
-const STABLE_FRAMES = 12;      // consecutive matching frames before speaking
+let STABLE_FRAMES = 12;      // consecutive matching frames before speaking
 const COVERAGE_MIN  = 0.70;    // share of frame pixels that must match a note color
 const SAMPLE_W = 96, SAMPLE_H = 54;
 const EDGE_MIN = 0.10, EDGE_MAX = 0.55;  // printed notes have fine detail; plain surfaces do not
@@ -99,7 +99,7 @@ let announced = null, lastSeen = 0, streakNote = null, streak = 0, lastSpoken = 
 
 function loop() {
   if (!running) return;
-  const note = classifyFrame();
+  const note = mlReady ? mlNote : classifyFrame();
   if (note && streakNote && note.value === streakNote.value) streak++;
   else { streakNote = note; streak = note ? 1 : 0; }
   const now = Date.now();
@@ -126,6 +126,7 @@ startBtn.addEventListener('click', async () => {
     video.srcObject = stream;
     startBtn.style.display = 'none';
     setupTorch(stream);
+    loadModel();
     running = true;
     loop();
   } catch (e) {
@@ -155,3 +156,43 @@ torchBtn.addEventListener('click', async () => {
     say(t);
   } catch (e) { say('टॉर्च नहीं चल पाई।'); }
 });
+
+// ---- Trained model (optional). If model/model.json is missing or fails, the colour logic above stays in use.
+const ML_CONF = 0.92, ML_NOTNOTE_MAX = 0.05, ML_STABLE = 5;
+let mlReady = false, mlNote = null, mlModel = null, mlLabels = null;
+async function loadModel() {
+  try {
+    const r = await fetch('model/labels.json', { cache: 'no-cache' });
+    if (!r.ok) return;                       // no model yet: stay on colour logic
+    mlLabels = await r.json();
+    await new Promise((ok, bad) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+      s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+    });
+    mlModel = await tf.loadLayersModel('model/model.json');
+    tf.tidy(() => mlModel.predict(tf.zeros([1, 224, 224, 3])));   // warm up
+    STABLE_FRAMES = ML_STABLE;
+    mlReady = true;
+    mlTick();
+  } catch (e) { mlReady = false; }          // any failure: colour fallback
+}
+async function mlTick() {
+  if (!mlReady) return;
+  try {
+    if (running && video.videoWidth) {
+      const probs = tf.tidy(() => {
+        const x = tf.image.resizeBilinear(tf.browser.fromPixels(video), [224, 224]).expandDims(0);
+        return mlModel.predict(x);
+      });
+      const p = await probs.data(); probs.dispose();
+      let best = 0; for (let i = 1; i < p.length; i++) if (p[i] > p[best]) best = i;
+      const label = mlLabels[best], notNote = p[mlLabels.indexOf('not_note')];
+      if (label !== 'not_note' && p[best] >= ML_CONF && notNote <= ML_NOTNOTE_MAX) {
+        const val = parseInt(label.slice(1), 10);
+        mlNote = NOTES.find(n => n.value === val) || null;
+      } else mlNote = null;
+    }
+  } catch (e) { mlNote = null; }
+  setTimeout(mlTick, 120);
+}
