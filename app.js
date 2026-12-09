@@ -188,7 +188,7 @@ torchBtn.addEventListener('click', async () => {
 
 // ---- Trained model (optional). If model/model.json is missing or fails, the colour logic above stays in use.
 let ML_CONF = 0.92, ML_NOTNOTE_MAX = 0.05, ML_STABLE = 5;
-let mlCand = null, mlStreak = 0;
+let mlCand = null, mlStreak = 0, mlConfirmed = false;
 let mlReady = false, mlNote = null, mlModel = null, mlLabels = null;
 async function loadModel() {
   try {
@@ -234,7 +234,8 @@ async function mlTick() {
       }
       if (cand && mlCand && cand.value === mlCand.value) mlStreak++; else mlStreak = cand ? 1 : 0;
       mlCand = cand;
-      mlNote = (cand && mlStreak >= ML_STABLE) ? cand : null;      // same answer several checks in a row
+      mlConfirmed = !!cand && p[best] >= 0.85 && notNote <= 0.10 && mlStreak >= 5;   // strict: only these may add to the total
+      mlNote = (cand && mlStreak >= (sumMode ? 5 : ML_STABLE)) ? cand : null;   // total mode waits for the strict check      // same answer several checks in a row
       mlWeak = (label !== 'not_note' && p[best] >= 0.3) || (1 - notNote) > 0.5;   // something note-like is there
       if (!mlNote && !mlWeak) mlWeak = false;
     }
@@ -255,11 +256,21 @@ function buzz(value) {
   navigator.vibrate(p);
 }
 let modelApproved = false;
+let lastAddAt = 0, lastAddValue = null;
 function onNote(note) {
   const est = modelApproved ? '' : 'अनुमान: ';
   if (sumMode) {
-    total += note.value; count++;
-    say(est + note.hi + '। कुल ' + total + ' रुपये, ' + count + ' नोट');
+    const now = Date.now();
+    // Only model-confirmed notes add to the total (never colour guesses or low confidence).
+    // Same value again within 6 seconds is treated as a repeat scan of the same note.
+    if (!(mlReady && mlConfirmed)) {
+      say(est + note.hi + '। पक्का नहीं है, जोड़ में नहीं जोड़ा। नोट सीधा और स्थिर रखिए।');
+    } else if (note.value === lastAddValue && now - lastAddAt < 6000) {
+      say(note.hi + '। पहले जुड़ चुका है।');
+    } else {
+      total += note.value; count++; lastAddAt = now; lastAddValue = note.value;
+      say(est + note.hi + '। कुल ' + total + ' रुपये, ' + count + ' नोट');
+    }
   } else {
     say(est + note.hi);
   }
