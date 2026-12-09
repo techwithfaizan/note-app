@@ -99,7 +99,9 @@ function loop() {
 
 startBtn.addEventListener('click', async () => {
   pickVoice();
-  say('कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने रखें।');
+  const warn = 'सावधान। यह सिर्फ़ प्रोटोटाइप है। यह रंग देखकर अंदाज़ा लगाता है और गलत भी बोल सकता है। पैसे के फ़ैसले के लिए इस पर भरोसा न करें। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने रखें।';
+  say(warn);
+  status_.textContent = 'प्रोटोटाइप: जवाब गलत हो सकता है। पैसे के फ़ैसले के लिए भरोसा न करें।';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
