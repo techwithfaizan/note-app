@@ -1,0 +1,19 @@
+name: vendor-tfjs
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/vendor.yml']
+permissions:
+  contents: write
+jobs:
+  vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p vendor
+          curl -fsSL https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js -o vendor/tf.min.js
+          ls -l vendor
+          git config user.name "model-bot"; git config user.email "bot@users.noreply.github.com"
+          git add vendor; git commit -m "Bundle TF.js 4.22.0 (Apache-2.0) for offline use" || exit 0
+          for i in 1 2 3; do git pull --rebase && git push && break; sleep 20; done
