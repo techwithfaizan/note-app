@@ -1,0 +1,22 @@
+name: train-note-model
+on:
+  workflow_dispatch:
+  push:
+    paths: ['train/**', '.github/workflows/train.yml']
+permissions:
+  contents: write
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.10' }
+      - run: pip install numpy==1.26.4 tensorflow-cpu==2.15.0 tensorflowjs==4.17.0 pillow huggingface_hub
+      - run: python train/train.py
+      - name: commit model
+        run: |
+          git config user.name "model-bot"; git config user.email "bot@users.noreply.github.com"
+          git add model; git commit -m "Add trained model (approved=false)" || exit 0
+          git pull --rebase; git push
