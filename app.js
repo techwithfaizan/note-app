@@ -16,11 +16,11 @@ const NOTES = [
   { value: 500,  hi: 'पाँच सौ रुपये', hue: [80, 160], satMin: 0.05 },
   { value: 2000, hi: 'दो हज़ार रुपये', hue: [300, 340], satMin: 0.20 },
 ];
-let STABLE_FRAMES = 12;      // consecutive matching frames before speaking
-const COVERAGE_MIN  = 0.70;    // share of frame pixels that must match a note color
+let STABLE_FRAMES = 8;       // consecutive matching frames before speaking
+const COVERAGE_MIN  = 0.30;    // share of frame pixels that must match a note color
 const SAMPLE_W = 96, SAMPLE_H = 54;
-const EDGE_MIN = 0.10, EDGE_MAX = 0.55;  // printed notes have fine detail; plain surfaces do not
-const STEADY_MAX = 10;                    // max average change between frames (hand must be steady)
+const EDGE_MIN = 0.04, EDGE_MAX = 0.65;  // printed notes have fine detail; plain surfaces do not
+const STEADY_MAX = 22;                    // max average change between frames (hand must be steady)
 let prevGray = null, lastDiff = 255, lastBright = 128, mlWeak = false;
 
 const video   = document.getElementById('cam');
@@ -128,9 +128,9 @@ function loop() {
 
 startBtn.addEventListener('click', async () => {
   pickVoice();
-  const warn = 'सावधान। यह सिर्फ़ प्रोटोटाइप है। यह रंग देखकर अंदाज़ा लगाता है और गलत भी बोल सकता है। पैसे के फ़ैसले के लिए इस पर भरोसा न करें। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने रखें।';
+  const warn = 'सावधान। यह सिर्फ़ बीटा प्रोटोटाइप है। यह अनुमान लगाता है और गलत भी बोल सकता है। पैसे के फ़ैसले के लिए इस पर भरोसा न करें। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने रखें।';
   say(warn);
-  status_.textContent = 'प्रोटोटाइप: जवाब गलत हो सकता है। पैसे के फ़ैसले के लिए भरोसा न करें।';
+  status_.textContent = 'बीटा: जवाब गलत हो सकता है। पैसे के फ़ैसले के लिए भरोसा न करें।';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
@@ -170,14 +170,15 @@ torchBtn.addEventListener('click', async () => {
 });
 
 // ---- Trained model (optional). If model/model.json is missing or fails, the colour logic above stays in use.
-const ML_CONF = 0.92, ML_NOTNOTE_MAX = 0.05, ML_STABLE = 5;
+let ML_CONF = 0.92, ML_NOTNOTE_MAX = 0.05, ML_STABLE = 5;
+let mlCand = null, mlStreak = 0;
 let mlReady = false, mlNote = null, mlModel = null, mlLabels = null;
 async function loadModel() {
   try {
     const r = await fetch('model/meta.json', { cache: 'no-cache' });
     if (!r.ok) return;                       // no model yet: stay on colour logic
     const meta = await r.json();
-    if (meta.approved !== true) return;      // model exists but has not passed real-note testing
+    modelApproved = meta.approved === true;  // not approved = beta: lower thresholds, every answer is 'अनुमान'
     mlLabels = meta.classes;
     await new Promise((ok, bad) => {
       const s = document.createElement('script');
@@ -192,7 +193,8 @@ async function loadModel() {
     });
     mlModel = await tf.loadLayersModel('model/model.json');
     tf.tidy(() => mlModel.predict(tf.zeros([1, 224, 224, 3])));   // warm up
-    STABLE_FRAMES = ML_STABLE;
+    if (!modelApproved) { ML_CONF = 0.55; ML_NOTNOTE_MAX = 0.40; ML_STABLE = 3; }
+    STABLE_FRAMES = 2;
     mlReady = true;
     mlTick();
   } catch (e) { mlReady = false; }          // any failure: colour fallback
@@ -208,11 +210,16 @@ async function mlTick() {
       const p = await probs.data(); probs.dispose();
       let best = 0; for (let i = 1; i < p.length; i++) if (p[i] > p[best]) best = i;
       const label = mlLabels[best], notNote = p[mlLabels.indexOf('not_note')];
+      let cand = null;
       if (label !== 'not_note' && p[best] >= ML_CONF && notNote <= ML_NOTNOTE_MAX) {
         const val = parseInt(label.slice(1), 10);
-        mlNote = NOTES.find(n => n.value === val) || null;
-      } else mlNote = null;
-      mlWeak = label !== 'not_note' && p[best] >= 0.5 && !mlNote;
+        cand = NOTES.find(n => n.value === val) || null;
+      }
+      if (cand && mlCand && cand.value === mlCand.value) mlStreak++; else mlStreak = cand ? 1 : 0;
+      mlCand = cand;
+      mlNote = (cand && mlStreak >= ML_STABLE) ? cand : null;      // same answer several checks in a row
+      mlWeak = (label !== 'not_note' && p[best] >= 0.3) || (1 - notNote) > 0.5;   // something note-like is there
+      if (!mlNote && !mlWeak) mlWeak = false;
     }
   } catch (e) { mlNote = null; }
   setTimeout(mlTick, 120);
@@ -230,12 +237,14 @@ function buzz(value) {
   for (let i = 0; i < n; i++) p.push(160, 120);
   navigator.vibrate(p);
 }
+let modelApproved = false;
 function onNote(note) {
+  const est = modelApproved ? '' : 'अनुमान: ';
   if (sumMode) {
     total += note.value; count++;
-    say(note.hi + '। कुल ' + total + ' रुपये, ' + count + ' नोट');
+    say(est + note.hi + '। कुल ' + total + ' रुपये, ' + count + ' नोट');
   } else {
-    say(note.hi);
+    say(est + note.hi);
   }
   buzz(note.value);
 }
@@ -256,13 +265,15 @@ vcBtn.addEventListener('click', () => {
 });
 
 // Hold-guidance: only speaks when nothing was announced for a while.
-let lastGuide = 0, darkFrames = 0, weakFrames = 0, guideCount = 0;
+let lastSeenMsg = 0, lastGuide = 0, darkFrames = 0, weakFrames = 0, guideCount = 0;
 function guidanceTick(meanBright, noteSeen, weak) {
   const now = Date.now();
   if (noteSeen) { darkFrames = 0; weakFrames = 0; return; }
   darkFrames = meanBright < 45 ? darkFrames + 1 : 0;
   weakFrames = weak ? weakFrames + 1 : 0;
+  if (weakFrames > 40 && now - lastSeenMsg > 6000 && now - lastSpoken > 4000) {
+    say('नोट दिख रहा है, पहचान रहा हूँ। नोट सीधा, थोड़ा पास और स्थिर रखिए।'); lastSeenMsg = now; return;
+  }
   if (now - lastGuide < 12000 || now - lastSpoken < 6000 || guideCount >= 6) return;
   if (darkFrames > 40 && !torchOn) { say('रोशनी कम है। ऊपर वाला बटन दबाकर टॉर्च चालू करें।'); lastGuide = now; guideCount++; }
-  else if (weakFrames > 30) { say('नोट सीधा और थोड़ा पास पकड़िए, फ़ोन स्थिर रखिए।'); lastGuide = now; guideCount++; }
 }
