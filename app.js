@@ -162,9 +162,11 @@ const ML_CONF = 0.92, ML_NOTNOTE_MAX = 0.05, ML_STABLE = 5;
 let mlReady = false, mlNote = null, mlModel = null, mlLabels = null;
 async function loadModel() {
   try {
-    const r = await fetch('model/labels.json', { cache: 'no-cache' });
+    const r = await fetch('model/meta.json', { cache: 'no-cache' });
     if (!r.ok) return;                       // no model yet: stay on colour logic
-    mlLabels = await r.json();
+    const meta = await r.json();
+    if (meta.approved !== true) return;      // model exists but has not passed real-note testing
+    mlLabels = meta.classes;
     await new Promise((ok, bad) => {
       const s = document.createElement('script');
       s.src = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
