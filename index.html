@@ -24,7 +24,7 @@
 </style>
 </head>
 <body>
-<video id="cam" autoplay playsinline muted></video>
+<video id="cam" autoplay playsinline muted aria-hidden="true" tabindex="-1"></video>
 <button id="start" aria-label="शुरू करने के लिए स्क्रीन छुएं">नोट पहचान शुरू करने के लिए स्क्रीन पर कहीं भी छुएं</button>
 <button id="torch" aria-label="टॉर्च चालू करें">टॉर्च चालू करें</button>
 <div id="bar">
@@ -33,7 +33,7 @@
   <button id="rstBtn" aria-label="कुल रकम शून्य करें">शून्य</button>
   <button id="vcBtn" aria-pressed="true" aria-label="आवाज़ चालू है, बंद करने के लिए दबाएं">आवाज़</button>
 </div>
-<div id="status" role="status" aria-live="assertive"></div>
+<div id="status" aria-live="assertive" aria-atomic="true"></div>
 <script src="app.js"></script>
 </body>
 </html>
