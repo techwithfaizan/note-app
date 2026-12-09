@@ -15,6 +15,10 @@
     background:rgba(0,0,0,0.75); font-size:28px; text-align:center; line-height:1.4; }
   #torch { position:fixed; top:0; left:0; right:0; height:22%; font-size:30px; display:none;
     background:rgba(255,200,0,0.9); color:#000; border:none; }
+  #bar { position:fixed; left:0; right:0; bottom:128px; display:none; gap:6px; padding:0 6px; }
+  #bar button { flex:1; height:84px; font-size:24px; border:none; border-radius:10px;
+    background:rgba(18,64,124,0.92); color:#fff; }
+  #bar button[aria-pressed="true"] { background:#1b7f3b; }
   #start { position:fixed; inset:0; width:100%; height:100%; font-size:32px;
     background:#12407c; color:#fff; border:none; }
 </style>
@@ -23,6 +27,12 @@
 <video id="cam" autoplay playsinline muted></video>
 <button id="start" aria-label="शुरू करने के लिए स्क्रीन छुएं">नोट पहचान शुरू करने के लिए स्क्रीन पर कहीं भी छुएं</button>
 <button id="torch" aria-label="टॉर्च चालू करें">टॉर्च चालू करें</button>
+<div id="bar">
+  <button id="sumBtn" aria-pressed="false" aria-label="जोड़ मोड चालू करें">जोड़ मोड</button>
+  <button id="totBtn" aria-label="कुल रकम सुनें">कुल सुनें</button>
+  <button id="rstBtn" aria-label="कुल रकम शून्य करें">शून्य</button>
+  <button id="vcBtn" aria-pressed="true" aria-label="आवाज़ चालू है, बंद करने के लिए दबाएं">आवाज़</button>
+</div>
 <div id="status" role="status" aria-live="assertive"></div>
 <script src="app.js"></script>
 </body>
