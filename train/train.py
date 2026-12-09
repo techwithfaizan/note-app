@@ -65,6 +65,25 @@ is_val = np.array([g in val_g for g in G])
 Xtr, Ytr, Xva, Yva, Sva = X[~is_val], Y[~is_val], X[is_val], Y[is_val], SRC[is_val]
 print('train', len(Xtr), 'val', len(Xva), flush=True)
 
+from PIL import ImageFilter, ImageEnhance
+def degrade(im_arr, rng):
+    i = Image.fromarray(im_arr)
+    k = rng.choice(['dark', 'bright', 'blur', 'small', 'smallblur', 'noisy', 'darkblur'])
+    if k in ('small', 'smallblur'):
+        s = rng.uniform(0.3, 0.8); n = int(IMG * s)
+        bg = Image.new('RGB', (IMG, IMG), tuple(int(v) for v in rng.integers(40, 200, 3)))
+        bg.paste(i.resize((n, n)), (int(rng.integers(0, IMG - n + 1)), int(rng.integers(0, IMG - n + 1)))); i = bg
+    if k in ('blur', 'smallblur', 'darkblur'): i = i.filter(ImageFilter.GaussianBlur(rng.uniform(1.5, 5)))
+    if k in ('dark', 'darkblur'): i = ImageEnhance.Brightness(i).enhance(rng.uniform(0.2, 0.6))
+    if k == 'bright': i = ImageEnhance.Brightness(i).enhance(rng.uniform(1.4, 2.0))
+    a = np.asarray(i).astype(np.float32)
+    if k == 'noisy': a = a + rng.normal(0, rng.uniform(10, 35), a.shape)
+    return np.clip(a, 0, 255).astype(np.uint8)
+rng = np.random.default_rng(1)
+Xd = np.stack([degrade(x, rng) for x in Xtr]); Yd = Ytr.copy()
+Xtr = np.concatenate([Xtr, Xd]); Ytr = np.concatenate([Ytr, Yd])
+print('train with degraded copies', len(Xtr), flush=True)
+
 aug = tf.keras.Sequential([
     tf.keras.layers.RandomRotation(0.08), tf.keras.layers.RandomZoom((-0.3, 0.15)),
     tf.keras.layers.RandomTranslation(0.1, 0.1), tf.keras.layers.RandomContrast(0.35),
@@ -87,11 +106,11 @@ x = tf.keras.layers.Dropout(0.3)(x)
 out = tf.keras.layers.Dense(len(CLASSES), activation='softmax')(x)
 model = tf.keras.Model(inp, out)
 model.compile('adam', 'sparse_categorical_crossentropy', ['accuracy'])
-model.fit(mk(Xtr, Ytr, True), validation_data=mk(Xva, Yva, False), epochs=5, verbose=2)
+model.fit(mk(Xtr, Ytr, True), validation_data=mk(Xva, Yva, False), epochs=6, verbose=2)
 base.trainable = True
 for l in base.layers[:-40]: l.trainable = False
 model.compile(tf.keras.optimizers.Adam(1e-4), 'sparse_categorical_crossentropy', ['accuracy'])
-model.fit(mk(Xtr, Ytr, True), validation_data=mk(Xva, Yva, False), epochs=6, verbose=2)
+model.fit(mk(Xtr, Ytr, True), validation_data=mk(Xva, Yva, False), epochs=10, verbose=2)
 
 def report(x, y, tag):
     pr = model.predict(mk(x, y, False), verbose=0)
@@ -123,13 +142,27 @@ def stress(x):
             s = Image.new('RGB', (IMG, IMG), (90, 90, 90)); t = i.resize((120, 120)); s.paste(t, (50, 50)); i = s
         out.append(np.asarray(i))
     return np.stack(out)
-r2 = report(stress(Xva), Yva, 'stress (blur/dark/bright/small)')
+r2 = report(stress(Xva), Yva, 'stress A (blur/dark/bright/small; similar to training degradations)')
+import io
+def stressB(x):
+    out = []
+    for im in x:
+        i = Image.fromarray(im); k = random.choice(['lowres', 'jpeg', 'cast', 'rot'])
+        if k == 'lowres': i = i.resize((32, 32)).resize((IMG, IMG))
+        elif k == 'jpeg':
+            b = io.BytesIO(); i.save(b, 'JPEG', quality=8); i = Image.open(io.BytesIO(b.getvalue())).convert('RGB')
+        elif k == 'cast':
+            a = np.asarray(i).astype(np.float32) * np.random.uniform(0.7, 1.3, 3) + np.random.uniform(-25, 25, 3); i = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+        else: i = i.rotate(random.choice([-35, 35, 90]), fillcolor=(100, 100, 100))
+        out.append(np.asarray(i))
+    return np.stack(out)
+r3 = report(stressB(Xva), Yva, 'stress B (low-res/jpeg/colour cast/rotation; NOT used in training)')
 
 os.makedirs('/tmp/x', exist_ok=True)
 model.save('/tmp/x/note.h5')
 os.makedirs(OUT, exist_ok=True)
 subprocess.check_call([sys.executable, '-m', 'tensorflowjs.converters.converter', '--input_format=keras', '/tmp/x/note.h5', OUT])
-json.dump(dict(approved=False, classes=CLASSES, val=r1, stress=r2, note='public lab-style data only; NOT tested on real-world notes',
+json.dump(dict(approved=False, classes=CLASSES, val=r1, stress_A=r2, stress_B=r3, note='public lab-style data only; NOT tested on real-world notes',
                data='CaptainNemo18/IndianCurrencyDataset CC BY 4.0 (Veeramsetty, Singal, Badal, 10.17632/48ympv8jjf.1)'),
           open(f'{OUT}/meta.json', 'w'), indent=1)
 print('exported', os.listdir(OUT))
