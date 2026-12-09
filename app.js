@@ -37,16 +37,28 @@ function pickVoice() {
 }
 speechSynthesis.onvoiceschanged = pickVoice;
 
-let voiceOn = true;
+// Output modes: 'sr' = text goes to an aria-live region so TalkBack reads it (no second voice),
+// 'app' = the app speaks itself (use when TalkBack is off), 'vib' = vibration only.
+let outMode = 'app';
+function applyMode() {
+  status_.setAttribute('aria-live', outMode === 'sr' ? 'assertive' : 'off');
+  if (outMode !== 'app') speechSynthesis.cancel();
+}
 function say(text, force) {
-  status_.textContent = text;
-  if (!voiceOn && !force) { if (navigator.vibrate) navigator.vibrate(120); return; }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'hi-IN';
-  if (hindiVoice) u.voice = hindiVoice;
-  u.rate = 0.95;
-  speechSynthesis.speak(u);
+  if (outMode === 'sr') {
+    status_.textContent = '';                       // clear first so repeated text is announced again
+    setTimeout(() => { status_.textContent = text; }, 40);
+  } else {
+    status_.textContent = text;
+  }
+  if (outMode === 'app' || force) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'hi-IN';
+    if (hindiVoice) u.voice = hindiVoice;
+    u.rate = 0.95;
+    speechSynthesis.speak(u);
+  }
   if (navigator.vibrate) navigator.vibrate(120);
 }
 
@@ -126,11 +138,16 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
+// A tap from a real finger sends pointerdown first. TalkBack's double-tap activation does not,
+// so a click without a recent pointerdown means a screen reader is driving the phone.
+let lastPointerDown = 0;
+document.addEventListener('pointerdown', () => { lastPointerDown = Date.now(); }, true);
 startBtn.addEventListener('click', async () => {
   pickVoice();
+  outMode = (Date.now() - lastPointerDown > 700) ? 'sr' : 'app';
+  applyMode(); showMode();
   const warn = 'सावधान। यह सिर्फ़ बीटा प्रोटोटाइप है। यह अनुमान लगाता है और गलत भी बोल सकता है। पैसे के फ़ैसले के लिए इस पर भरोसा न करें। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने रखें।';
   say(warn);
-  status_.textContent = 'बीटा: जवाब गलत हो सकता है। पैसे के फ़ैसले के लिए भरोसा न करें।';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
@@ -257,12 +274,21 @@ sumBtn.addEventListener('click', () => {
 });
 totBtn.addEventListener('click', () => say(count ? 'कुल ' + total + ' रुपये, ' + count + ' नोट' : 'अभी कुछ नहीं जुड़ा', true));
 rstBtn.addEventListener('click', () => { total = 0; count = 0; say('कुल शून्य किया', true); });
+const MODE_NEXT = { sr: 'app', app: 'vib', vib: 'sr' };
+const MODE_TXT = {
+  sr: 'TalkBack पढ़ेगा',
+  app: 'ऐप खुद बोलेगा',
+  vib: 'सिर्फ़ कंपन' };
+function showMode() {
+  vcBtn.textContent = 'आवाज़: ' + (outMode === 'sr' ? 'TalkBack' : outMode === 'app' ? 'ऐप' : 'कंपन');
+  vcBtn.setAttribute('aria-label', 'आवाज़ का तरीका: ' + MODE_TXT[outMode] + '। बदलने के लिए दबाएं');
+}
 vcBtn.addEventListener('click', () => {
-  voiceOn = !voiceOn;
-  vcBtn.setAttribute('aria-pressed', String(voiceOn));
-  vcBtn.setAttribute('aria-label', voiceOn ? 'आवाज़ चालू है, बंद करने के लिए दबाएं' : 'आवाज़ बंद है, सिर्फ़ कंपन। चालू करने के लिए दबाएं');
-  say(voiceOn ? 'आवाज़ चालू' : 'आवाज़ बंद, सिर्फ़ कंपन', true);
+  outMode = MODE_NEXT[outMode];
+  applyMode(); showMode();
+  say('आवाज़ का तरीका: ' + MODE_TXT[outMode], true);
 });
+showMode();
 
 // Hold-guidance: only speaks when nothing was announced for a while.
 let lastSeenMsg = 0, lastGuide = 0, darkFrames = 0, weakFrames = 0, guideCount = 0;
