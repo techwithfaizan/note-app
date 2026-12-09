@@ -16,9 +16,12 @@ const NOTES = [
   { value: 500,  hi: 'पाँच सौ रुपये', hue: [80, 160], satMin: 0.05 },
   { value: 2000, hi: 'दो हज़ार रुपये', hue: [300, 340], satMin: 0.20 },
 ];
-const STABLE_FRAMES = 6;       // consecutive matching frames before speaking
-const COVERAGE_MIN  = 0.45;    // share of frame pixels that must match a note color
+const STABLE_FRAMES = 12;      // consecutive matching frames before speaking
+const COVERAGE_MIN  = 0.70;    // share of frame pixels that must match a note color
 const SAMPLE_W = 96, SAMPLE_H = 54;
+const EDGE_MIN = 0.10, EDGE_MAX = 0.55;  // printed notes have fine detail; plain surfaces do not
+const STEADY_MAX = 10;                    // max average change between frames (hand must be steady)
+let prevGray = null, lastDiff = 255;
 
 const video   = document.getElementById('cam');
 const status_ = document.getElementById('status');
@@ -62,6 +65,19 @@ function classifyFrame() {
   ctx.drawImage(video, 0, 0, SAMPLE_W, SAMPLE_H);
   const data = ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
   const hits = new Array(NOTES.length).fill(0);
+  const gray = new Float32Array(SAMPLE_W * SAMPLE_H);
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) gray[p] = 0.3*data[i] + 0.59*data[i+1] + 0.11*data[i+2];
+  // steadiness: average change from previous frame
+  if (prevGray) { let s = 0; for (let p = 0; p < gray.length; p++) s += Math.abs(gray[p]-prevGray[p]); lastDiff = s/gray.length; }
+  prevGray = gray;
+  // texture: share of pixels with strong local edges
+  let edges = 0;
+  for (let y = 1; y < SAMPLE_H-1; y++) for (let x = 1; x < SAMPLE_W-1; x++) {
+    const p = y*SAMPLE_W + x;
+    if (Math.abs(gray[p+1]-gray[p-1]) + Math.abs(gray[p+SAMPLE_W]-gray[p-SAMPLE_W]) > 40) edges++;
+  }
+  const edgeShare = edges / (SAMPLE_W*SAMPLE_H);
+  if (edgeShare < EDGE_MIN || edgeShare > EDGE_MAX || lastDiff > STEADY_MAX) return null;
   const total = SAMPLE_W * SAMPLE_H;
   for (let i = 0; i < data.length; i += 4) {
     const [h, s, v] = rgbToHsv(data[i], data[i+1], data[i+2]);
@@ -95,9 +111,6 @@ function loop() {
     streak = 0;
   } else if (!note && now - lastSeen > 1500) {
     announced = null; // note went away; announce again when the next one shows
-  }
-  if (!note && now - lastSpoken > 4000 && status_.textContent !== 'नोट साफ़ नहीं दिख रहा') {
-    status_.textContent = 'नोट साफ़ नहीं दिख रहा';
   }
   requestAnimationFrame(loop);
 }
