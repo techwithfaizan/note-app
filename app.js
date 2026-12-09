@@ -79,7 +79,7 @@ function classifyFrame() {
   return null;
 }
 
-let streakNote = null, streak = 0, lastSpoken = 0, running = false;
+let announced = null, lastSeen = 0, streakNote = null, streak = 0, lastSpoken = 0, running = false;
 
 function loop() {
   if (!running) return;
@@ -87,11 +87,16 @@ function loop() {
   if (note && streakNote && note.value === streakNote.value) streak++;
   else { streakNote = note; streak = note ? 1 : 0; }
   const now = Date.now();
-  if (streak >= STABLE_FRAMES && now - lastSpoken > 3000) {
+  if (note) lastSeen = now;
+  if (streak >= STABLE_FRAMES && (announced !== streakNote.value || now - lastSpoken > 8000)) {
     say(streakNote.hi);
+    announced = streakNote.value;
     lastSpoken = now;
     streak = 0;
-  } else if (!note && now - lastSpoken > 4000 && status_.textContent !== 'नोट साफ़ नहीं दिख रहा') {
+  } else if (!note && now - lastSeen > 1500) {
+    announced = null; // note went away; announce again when the next one shows
+  }
+  if (!note && now - lastSpoken > 4000 && status_.textContent !== 'नोट साफ़ नहीं दिख रहा') {
     status_.textContent = 'नोट साफ़ नहीं दिख रहा';
   }
   requestAnimationFrame(loop);
@@ -107,9 +112,33 @@ startBtn.addEventListener('click', async () => {
       video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
     video.srcObject = stream;
     startBtn.style.display = 'none';
+    setupTorch(stream);
     running = true;
     loop();
   } catch (e) {
     say('कैमरा नहीं खुल पाया। कैमरा की अनुमति दें।');
   }
+});
+
+// Torch (flashlight) control. Works on Android Chrome phones whose camera supports it.
+const torchBtn = document.getElementById('torch');
+let torchOn = false, torchTrack = null;
+function setupTorch(stream) {
+  torchTrack = stream.getVideoTracks()[0];
+  const caps = torchTrack.getCapabilities ? torchTrack.getCapabilities() : {};
+  if (caps.torch) {
+    torchBtn.style.display = 'block';
+  } else {
+    setTimeout(() => say('इस फ़ोन पर टॉर्च नहीं चल सकती।'), 6000);
+  }
+}
+torchBtn.addEventListener('click', async () => {
+  try {
+    await torchTrack.applyConstraints({ advanced: [{ torch: !torchOn }] });
+    torchOn = !torchOn;
+    const t = torchOn ? 'टॉर्च चालू है' : 'टॉर्च बंद है';
+    torchBtn.textContent = torchOn ? 'टॉर्च बंद करें' : 'टॉर्च चालू करें';
+    torchBtn.setAttribute('aria-label', torchBtn.textContent);
+    say(t);
+  } catch (e) { say('टॉर्च नहीं चल पाई।'); }
 });
