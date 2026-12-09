@@ -1,6 +1,5 @@
-const CACHE = 'note-app-v5';
-const FILES = ['./index.html','./app.js','./manifest.json','./privacy.html',
-  './icon-192.png','./icon-512.png','./icon-maskable-512.png'];
+const CACHE = 'note-app-v6';
+const FILES = ['./index.html','./app.js','./manifest.json','./privacy.html'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
   self.skipWaiting();
