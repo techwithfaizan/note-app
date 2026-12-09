@@ -21,7 +21,7 @@ const COVERAGE_MIN  = 0.70;    // share of frame pixels that must match a note c
 const SAMPLE_W = 96, SAMPLE_H = 54;
 const EDGE_MIN = 0.10, EDGE_MAX = 0.55;  // printed notes have fine detail; plain surfaces do not
 const STEADY_MAX = 10;                    // max average change between frames (hand must be steady)
-let prevGray = null, lastDiff = 255;
+let prevGray = null, lastDiff = 255, lastBright = 128, mlWeak = false;
 
 const video   = document.getElementById('cam');
 const status_ = document.getElementById('status');
@@ -37,8 +37,10 @@ function pickVoice() {
 }
 speechSynthesis.onvoiceschanged = pickVoice;
 
-function say(text) {
+let voiceOn = true;
+function say(text, force) {
   status_.textContent = text;
+  if (!voiceOn && !force) { if (navigator.vibrate) navigator.vibrate(120); return; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'hi-IN';
@@ -61,6 +63,12 @@ function rgbToHsv(r, g, b) {
   return [h, mx ? d/mx : 0, mx];
 }
 
+function updateBright() {
+  ctx.drawImage(video, 0, 0, SAMPLE_W, SAMPLE_H);
+  const d = ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data; let s = 0;
+  for (let i = 0; i < d.length; i += 16) s += 0.3*d[i] + 0.59*d[i+1] + 0.11*d[i+2];
+  lastBright = s / (d.length / 16);
+}
 function classifyFrame() {
   ctx.drawImage(video, 0, 0, SAMPLE_W, SAMPLE_H);
   const data = ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
@@ -70,6 +78,7 @@ function classifyFrame() {
   // steadiness: average change from previous frame
   if (prevGray) { let s = 0; for (let p = 0; p < gray.length; p++) s += Math.abs(gray[p]-prevGray[p]); lastDiff = s/gray.length; }
   prevGray = gray;
+  { let sm = 0; for (let p = 0; p < gray.length; p++) sm += gray[p]; lastBright = sm / gray.length; }
   // texture: share of pixels with strong local edges
   let edges = 0;
   for (let y = 1; y < SAMPLE_H-1; y++) for (let x = 1; x < SAMPLE_W-1; x++) {
@@ -99,13 +108,15 @@ let announced = null, lastSeen = 0, streakNote = null, streak = 0, lastSpoken = 
 
 function loop() {
   if (!running) return;
+  if (mlReady) updateBright();
   const note = mlReady ? mlNote : classifyFrame();
   if (note && streakNote && note.value === streakNote.value) streak++;
   else { streakNote = note; streak = note ? 1 : 0; }
   const now = Date.now();
   if (note) lastSeen = now;
-  if (streak >= STABLE_FRAMES && (announced !== streakNote.value || now - lastSpoken > 8000)) {
-    say(streakNote.hi);
+  guidanceTick(lastBright, !!note, mlReady && mlWeak);
+  if (streak >= STABLE_FRAMES && (announced !== streakNote.value || (!sumMode && now - lastSpoken > 8000))) {
+    onNote(streakNote);
     announced = streakNote.value;
     lastSpoken = now;
     streak = 0;
@@ -126,6 +137,7 @@ startBtn.addEventListener('click', async () => {
     video.srcObject = stream;
     startBtn.style.display = 'none';
     setupTorch(stream);
+    bar.style.display = 'flex';
     loadModel();
     running = true;
     loop();
@@ -169,8 +181,14 @@ async function loadModel() {
     mlLabels = meta.classes;
     await new Promise((ok, bad) => {
       const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
-      s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+      s.src = 'vendor/tf.min.js';           // bundled copy (offline)
+      s.onload = ok;
+      s.onerror = () => {                   // fall back to the CDN
+        const c = document.createElement('script');
+        c.src = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+        c.onload = ok; c.onerror = bad; document.head.appendChild(c);
+      };
+      document.head.appendChild(s);
     });
     mlModel = await tf.loadLayersModel('model/model.json');
     tf.tidy(() => mlModel.predict(tf.zeros([1, 224, 224, 3])));   // warm up
@@ -194,7 +212,57 @@ async function mlTick() {
         const val = parseInt(label.slice(1), 10);
         mlNote = NOTES.find(n => n.value === val) || null;
       } else mlNote = null;
+      mlWeak = label !== 'not_note' && p[best] >= 0.5 && !mlNote;
     }
   } catch (e) { mlNote = null; }
   setTimeout(mlTick, 120);
+}
+
+// ---- Running total, vibration per value, voice toggle, hold-guidance
+const bar = document.getElementById('bar');
+const sumBtn = document.getElementById('sumBtn'), totBtn = document.getElementById('totBtn');
+const rstBtn = document.getElementById('rstBtn'), vcBtn = document.getElementById('vcBtn');
+let sumMode = false, total = 0, count = 0;
+const PULSES = { 10: 1, 20: 2, 50: 3, 100: 4, 200: 5, 500: 6, 2000: 7 };  // number of buzzes = rank of the note
+function buzz(value) {
+  if (!navigator.vibrate) return;
+  const n = PULSES[value] || 1, p = [];
+  for (let i = 0; i < n; i++) p.push(160, 120);
+  navigator.vibrate(p);
+}
+function onNote(note) {
+  if (sumMode) {
+    total += note.value; count++;
+    say(note.hi + '। कुल ' + total + ' रुपये, ' + count + ' नोट');
+  } else {
+    say(note.hi);
+  }
+  buzz(note.value);
+}
+sumBtn.addEventListener('click', () => {
+  sumMode = !sumMode;
+  sumBtn.setAttribute('aria-pressed', String(sumMode));
+  sumBtn.setAttribute('aria-label', sumMode ? 'जोड़ मोड चालू है, बंद करने के लिए दबाएं' : 'जोड़ मोड चालू करें');
+  if (sumMode) { total = 0; count = 0; }
+  say(sumMode ? 'जोड़ मोड चालू। हर नया नोट जुड़ेगा। एक नोट हटाकर ही अगला दिखाइए।' : 'जोड़ मोड बंद', true);
+});
+totBtn.addEventListener('click', () => say(count ? 'कुल ' + total + ' रुपये, ' + count + ' नोट' : 'अभी कुछ नहीं जुड़ा', true));
+rstBtn.addEventListener('click', () => { total = 0; count = 0; say('कुल शून्य किया', true); });
+vcBtn.addEventListener('click', () => {
+  voiceOn = !voiceOn;
+  vcBtn.setAttribute('aria-pressed', String(voiceOn));
+  vcBtn.setAttribute('aria-label', voiceOn ? 'आवाज़ चालू है, बंद करने के लिए दबाएं' : 'आवाज़ बंद है, सिर्फ़ कंपन। चालू करने के लिए दबाएं');
+  say(voiceOn ? 'आवाज़ चालू' : 'आवाज़ बंद, सिर्फ़ कंपन', true);
+});
+
+// Hold-guidance: only speaks when nothing was announced for a while.
+let lastGuide = 0, darkFrames = 0, weakFrames = 0, guideCount = 0;
+function guidanceTick(meanBright, noteSeen, weak) {
+  const now = Date.now();
+  if (noteSeen) { darkFrames = 0; weakFrames = 0; return; }
+  darkFrames = meanBright < 45 ? darkFrames + 1 : 0;
+  weakFrames = weak ? weakFrames + 1 : 0;
+  if (now - lastGuide < 12000 || now - lastSpoken < 6000 || guideCount >= 6) return;
+  if (darkFrames > 40 && !torchOn) { say('रोशनी कम है। ऊपर वाला बटन दबाकर टॉर्च चालू करें।'); lastGuide = now; guideCount++; }
+  else if (weakFrames > 30) { say('नोट सीधा और थोड़ा पास पकड़िए, फ़ोन स्थिर रखिए।'); lastGuide = now; guideCount++; }
 }
