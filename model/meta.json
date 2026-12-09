@@ -11,16 +11,22 @@
   "n2000"
  ],
  "val": {
-  "acc": 0.9274952919020716,
-  "wrong_when_spoken": 0.008253094910591471,
-  "notes_not_announced": 0.19243604004449388,
-  "false_alarm": 0.006134969325153374
+  "acc": 0.9430438842203548,
+  "wrong_when_spoken": 0.010540184453227932,
+  "notes_not_announced": 0.16703296703296702,
+  "false_alarm": 0.006211180124223602
  },
- "stress": {
-  "acc": 0.6271186440677966,
-  "wrong_when_spoken": 0.13043478260869565,
-  "notes_not_announced": 0.6262513904338154,
-  "false_alarm": 0.05521472392638037
+ "stress_A": {
+  "acc": 0.8328664799253035,
+  "wrong_when_spoken": 0.023157894736842106,
+  "notes_not_announced": 0.47802197802197804,
+  "false_alarm": 0.0
+ },
+ "stress_B": {
+  "acc": 0.7591036414565826,
+  "wrong_when_spoken": 0.0691588785046729,
+  "notes_not_announced": 0.4142857142857143,
+  "false_alarm": 0.012422360248447204
  },
  "note": "public lab-style data only; NOT tested on real-world notes",
  "data": "CaptainNemo18/IndianCurrencyDataset CC BY 4.0 (Veeramsetty, Singal, Badal, 10.17632/48ympv8jjf.1)"
