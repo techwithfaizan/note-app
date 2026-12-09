@@ -1,0 +1,27 @@
+{
+ "approved": false,
+ "classes": [
+  "not_note",
+  "n10",
+  "n20",
+  "n50",
+  "n100",
+  "n200",
+  "n500",
+  "n2000"
+ ],
+ "val": {
+  "acc": 0.9274952919020716,
+  "wrong_when_spoken": 0.008253094910591471,
+  "notes_not_announced": 0.19243604004449388,
+  "false_alarm": 0.006134969325153374
+ },
+ "stress": {
+  "acc": 0.6271186440677966,
+  "wrong_when_spoken": 0.13043478260869565,
+  "notes_not_announced": 0.6262513904338154,
+  "false_alarm": 0.05521472392638037
+ },
+ "note": "public lab-style data only; NOT tested on real-world notes",
+ "data": "CaptainNemo18/IndianCurrencyDataset CC BY 4.0 (Veeramsetty, Singal, Badal, 10.17632/48ympv8jjf.1)"
+}
