@@ -1,4 +1,4 @@
-const CACHE = 'note-app-v16';
+const CACHE = 'note-app-v17';
 const SHELL = ['./index.html', './manifest.json', './privacy.html'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
