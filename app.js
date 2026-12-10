@@ -105,7 +105,8 @@ function centreStats() {
   const n = SAMPLE * SAMPLE;
   const gray = new Float32Array(n);
   let bright = 0, skin = 0;
-  for (let i = 0, p = 0; p < d.length; i += 4, p++) {
+  for (let i = 0; i < d.length; i += 4) {
+    const p = i >> 2;
     const r = d[i], g = d[i + 1], b = d[i + 2];
     gray[p] = 0.3 * r + 0.59 * g + 0.11 * b;
     bright += gray[p];
