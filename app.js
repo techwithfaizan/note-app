@@ -11,13 +11,14 @@ const HI = { 10: 'दस रुपये', 20: 'बीस रुपये', 50: 
 const HI_KA = { 10: 'दस के', 20: 'बीस के', 50: 'पचास के', 100: 'सौ के',
                 200: 'दो सौ के', 500: 'पाँच सौ के', 2000: 'दो हज़ार के' };
 
-// ---- strict gate: every one of these must hold before anything is spoken
-const CONF_MIN = 0.90;      // model's own confidence on the whole frame
-const CROP_CONF_MIN = 0.85; // and on a centre crop (note must be in the middle)
-const NOTNOTE_MAX = 0.04;   // model's "not a note" probability
-const STABLE_NEEDED = 6;    // consecutive agreeing checks (~1 second)
-const EDGE_MIN = 0.055;     // centre must carry print-like fine detail
-const SKIN_MAX = 0.55;      // skin-coloured share of centre that vetoes a read
+// ---- gate. Loose enough to work on a real note in the hand, strict enough
+// that an unconfirmed read is never spoken as a value.
+const CONF_MIN = 0.72;      // model's own confidence on the whole frame
+const HIGH_CONF = 0.92;     // at or above this the print-detail check is skipped
+const NOTNOTE_MAX = 0.12;   // model's "not a note" probability
+const STABLE_NEEDED = 3;    // consecutive agreeing checks (~0.6 second)
+const EDGE_MIN = 0.030;     // print-like fine detail, only checked below HIGH_CONF
+const SKIN_MAX = 0.60;      // skin-coloured share of centre that vetoes a read
 const IMG = 224, SAMPLE = 64;
 
 const video = document.getElementById('cam');
@@ -52,6 +53,12 @@ function say(text, force) {
     u.lang = 'hi-IN';
     if (hindiVoice) u.voice = hindiVoice;
     u.rate = 0.95;
+    // If the phone cannot speak it, let TalkBack read it instead of going silent.
+    u.onerror = () => {
+      status_.setAttribute('aria-live', 'assertive');
+      status_.textContent = '';
+      setTimeout(() => { status_.textContent = text; }, 40);
+    };
     speechSynthesis.speak(u);
   }
   if (navigator.vibrate) navigator.vibrate(120);
@@ -143,56 +150,57 @@ async function loadModel() {
     tf.tidy(() => mlModel.predict(tf.zeros([1, IMG, IMG, 3])));
     mlReady = true;
     mlTick();
-    say('पहचान तैयार है।');
+    say('पहचान तैयार है। नोट सामने रखिए।', true);
   } catch (e) {
     mlReady = false; mlFailed = true;
-    say('पहचान मॉडल लोड नहीं हुआ, इसलिए अभी कुछ नहीं बताया जाएगा। इंटरनेट चालू करके ऐप को एक बार बंद करके फिर खोलें।');
+    modelError = String((e && e.message) || e).slice(0, 140);
+    say('ध्यान दें। पहचान मॉडल लोड नहीं हुआ, इसलिए अभी कोई नोट नहीं बताया जाएगा। इंटरनेट चालू करके ऐप को बंद करके फिर खोलें, या जाँच का बटन दबाकर सुनें।', true);
   }
 }
 
-// ---- one recognition check. Fail closed: every gate must pass, else no note.
+// ---- one recognition check. One confident frame is enough; the checks that
+// remain are the ones that stop skin, teeth and background from being read.
+let lastDiag = { label: '-', conf: 0, notNote: 1, edge: 0, skin: 0, bright: 0, streak: 0, why: 'अभी जाँच नहीं हुई' };
+let modelError = '', lastTickAt = 0;
+
 async function mlTick() {
   if (!mlReady) return;
   try {
     if (running && video.videoWidth) {
       drawFull(); drawCrop();
       const st = centreStats();
-      const probs = tf.tidy(() => {
-        const a = tf.browser.fromPixels(fullCv);
-        const b = tf.browser.fromPixels(cropCv);
-        return mlModel.predict(tf.stack([a, b]));
-      });
+      const probs = tf.tidy(() => mlModel.predict(tf.browser.fromPixels(fullCv).toFloat().expandDims(0)));
       const p = await probs.data(); probs.dispose();
-      const n = mlLabels.length;
-      let ai = 0, bi = 0;
-      for (let i = 1; i < n; i++) if (p[i] > p[ai]) ai = i;
-      for (let i = 1; i < n; i++) if (p[n + i] > p[n + bi]) bi = i;
-      const conf = p[ai], cropConf = p[n + bi];
-      const notNote = Math.max(p[0], p[n]);
-      const label = mlLabels[ai];
-      let cand = null, why = '';
-      if (st.bright < 18) why = 'too dark';
-      else if (label === 'not_note') why = 'model says not a note';
-      else if (ai !== bi) why = 'frame and centre disagree';
-      else if (conf < CONF_MIN) why = 'low confidence';
-      else if (cropConf < CROP_CONF_MIN) why = 'centre not clear';
-      else if (notNote > NOTNOTE_MAX) why = 'not-note score too high';
-      else if (st.edgeShare < EDGE_MIN) why = 'no print detail (skin or flat surface)';
-      else if (st.skinShare > SKIN_MAX) why = 'skin in view';
+      let bi = 0;
+      for (let i = 1; i < p.length; i++) if (p[i] > p[bi]) bi = i;
+      const label = mlLabels[bi], conf = p[bi];
+      const notNote = p[mlLabels.indexOf('not_note')];
+      let cand = null, why = 'सब ठीक';
+      if (st.bright < 15) why = 'बहुत अंधेरा है';
+      else if (label === 'not_note') why = 'मॉडल कहता है नोट नहीं है';
+      else if (conf < CONF_MIN) why = 'भरोसा कम है';
+      else if (notNote > NOTNOTE_MAX) why = 'नोट नहीं होने की संभावना ज़्यादा है';
+      else if (st.skinShare > SKIN_MAX) why = 'हाथ या त्वचा ज़्यादा दिख रही है';
+      else if (conf < HIGH_CONF && st.edgeShare < EDGE_MIN) why = 'छपाई की बारीकी नहीं दिख रही';
       else {
         const val = parseInt(label.slice(1), 10);
         if (VALUES.indexOf(val) >= 0) cand = { value: val, conf: conf };
-        else why = 'unknown class';
+        else why = 'अनजाना वर्ग';
       }
-      lastGateLog = why || 'pass';
       if (cand && mlCand && cand.value === mlCand.value) mlStreak++; else mlStreak = cand ? 1 : 0;
       mlCand = cand;
+      lastDiag = { label: label, conf: conf, notNote: notNote, edge: st.edgeShare,
+                   skin: st.skinShare, bright: st.bright, streak: mlStreak, why: why };
       mlNote = (cand && mlStreak >= STABLE_NEEDED) ? cand : null;
-      mlWeak = (label !== 'not_note' && conf >= 0.35) || (1 - notNote) > 0.5;
+      mlWeak = (label !== 'not_note' && conf >= 0.40);
       lastStats = st;
+      lastTickAt = Date.now();
     }
-  } catch (e) { mlNote = null; }
-  setTimeout(mlTick, 150);
+  } catch (e) {
+    mlNote = null;
+    modelError = String((e && e.message) || e).slice(0, 140);
+  }
+  setTimeout(mlTick, 200);
 }
 
 // ---- presentation tracking: a note counts once per showing
@@ -216,6 +224,9 @@ function loop() {
     showing = false; showingDone = false;
   }
   guidanceTick();
+  if (mlReady && lastTickAt && now - lastTickAt > 6000) {
+    sayOnce('पहचान रुक गई है। जाँच का बटन दबाइए।', 20000);
+  }
   requestAnimationFrame(loop);
 }
 
@@ -259,23 +270,46 @@ function guidanceTick() {
   const bright = lastStats ? lastStats.bright : 128;
   darkFrames = bright < 45 ? darkFrames + 1 : 0;
   weakFrames = mlWeak ? weakFrames + 1 : 0;
-  if (now - lastSaidAt < 3500) return;
-  if (darkFrames > 40 && !torchOn && now - lastGuideAt > 15000) {
+  if (now - lastSaidAt < 2500) return;
+  if (darkFrames > 15 && !torchOn && now - lastGuideAt > 15000) {
     say('रोशनी कम है। ऊपर वाला बटन दबाकर टॉर्च चालू करें।'); lastGuideAt = now; return;
   }
-  if (weakFrames > 25 && now - lastGuideAt > 9000) {
+  if (weakFrames > 8 && now - lastGuideAt > 6000) {
     say('पक्का नहीं है। नोट सीधा, थोड़ा पास और स्थिर रखिए।'); lastGuideAt = now;
   }
 }
+
+// ---- जाँच: speak what the camera sees and why the last attempt failed
+const janchBtn = document.getElementById('janchBtn');
+function pct(x) { return Math.round((x || 0) * 100); }
+function diagnose() {
+  const parts = [];
+  parts.push(mlReady ? 'मॉडल चालू है' : (modelError ? 'मॉडल लोड नहीं हुआ, गड़बड़ी: ' + modelError : 'मॉडल अभी लोड नहीं हुआ'));
+  if (!video.srcObject) parts.push('कैमरा बंद है');
+  else if (!video.videoWidth) parts.push('कैमरा से तस्वीर नहीं आ रही');
+  else parts.push('कैमरा चालू है');
+  if (mlReady) {
+    const d = lastDiag;
+    parts.push('सबसे ज़्यादा संभावना ' + d.label + ', ' + pct(d.conf) + ' प्रतिशत');
+    parts.push('नोट नहीं ' + pct(d.notNote) + ' प्रतिशत, छपाई की बारीकी ' + pct(d.edge) + ', हाथ ' + pct(d.skin) + ', रोशनी ' + pct(d.bright / 255));
+    parts.push('लगातार ' + d.streak + ' बार मिला');
+    parts.push('अंतिम कारण: ' + d.why);
+  }
+  parts.push('आवाज़ का तरीका: ' + MODE_TXT[outMode]);
+  const vs = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
+  parts.push(vs.length ? ('हिंदी आवाज़ ' + (hindiVoice ? 'मिल गई' : 'नहीं मिली') + ', कुल ' + vs.length + ' आवाज़ें') : 'फ़ोन में कोई आवाज़ नहीं मिली');
+  say(parts.join('। ') + '।', true);
+}
+janchBtn.addEventListener('click', diagnose);
 
 // ---- start (one tap; Chrome will not open the camera or speak without it)
 let lastPointerDown = 0;
 document.addEventListener('pointerdown', () => { lastPointerDown = Date.now(); }, true);
 startBtn.addEventListener('click', async () => {
   pickVoice();
-  outMode = (Date.now() - lastPointerDown > 700) ? 'sr' : 'app';
+  outMode = 'app';                 // always speak: silence is worse than a second voice
   applyMode(); showMode();
-  say('सावधान। यह अभी बीटा है। यह सिर्फ़ पक्का पहचानने पर बोलेगा, और जब पक्का न हो तो "पक्का नहीं" कहेगा। पैसे के फ़ैसले के लिए इसे अकेला भरोसा न बनाएँ। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने सीधा रखें।');
+  say('सावधान। यह अभी बीटा है। यह सिर्फ़ पक्का पहचानने पर बोलेगा, और जब पक्का न हो तो "पक्का नहीं" कहेगा। पैसे के फ़ैसले के लिए इसे अकेला भरोसा न बनाएँ। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने सीधा रखें।', true);
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
@@ -286,8 +320,11 @@ startBtn.addEventListener('click', async () => {
     running = true;
     loop();
     loadModel();
+    setTimeout(() => {
+      if (!video.videoWidth) say('कैमरा चालू नहीं हो पाया। कैमरा की अनुमति दें या पेज को बंद करके फिर खोलें।', true);
+    }, 6000);
   } catch (e) {
-    say('कैमरा नहीं खुल पाया। कैमरा की अनुमति दें।');
+    say('कैमरा नहीं खुल पाया। कैमरा की अनुमति दें।', true);
   }
 });
 
