@@ -18,7 +18,7 @@ const HIGH_CONF = 0.92;     // at or above this the print-detail check is skippe
 const NOTNOTE_MAX = 0.12;   // model's "not a note" probability
 const STABLE_NEEDED = 3;    // consecutive agreeing checks (~0.6 second)
 const EDGE_MIN = 0.030;     // print-like fine detail, only checked below HIGH_CONF
-const SKIN_MAX = 0.60;      // skin-coloured share of centre that vetoes a read
+const SKIN_MAX = 0.80;      // skin-coloured share of centre that vetoes a read
 const IMG = 224, SAMPLE = 64;
 
 const video = document.getElementById('cam');
@@ -110,7 +110,7 @@ function centreStats() {
     gray[p] = 0.3 * r + 0.59 * g + 0.11 * b;
     bright += gray[p];
     const [h, s, v] = rgbToHsv(r, g, b);
-    if (h >= 4 && h <= 50 && s >= 0.15 && s <= 0.70 && v >= 0.20 && v <= 0.98) skin++;
+    if (h >= 5 && h <= 38 && s >= 0.20 && s <= 0.65 && v >= 0.25 && v <= 0.95) skin++;
   }
   let edges = 0;
   for (let y = 1; y < SAMPLE - 1; y++) {
