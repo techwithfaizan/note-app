@@ -13,11 +13,11 @@ const HI_KA = { 10: 'दस के', 20: 'बीस के', 50: 'पचास �
 
 // ---- gate. Loose enough to work on a real note in the hand, strict enough
 // that an unconfirmed read is never spoken as a value.
-const CONF_MIN = 0.72;      // model's own confidence on the whole frame
-const HIGH_CONF = 0.92;     // at or above this the print-detail check is skipped
+const CONF_MIN = 0.60;      // model's own confidence on the whole frame
+const HIGH_CONF = 0.85;     // at or above this the print-detail check is skipped
 const NOTNOTE_MAX = 0.12;   // model's "not a note" probability
-const STABLE_NEEDED = 3;    // consecutive agreeing checks (~0.6 second)
-const EDGE_MIN = 0.030;     // print-like fine detail, only checked below HIGH_CONF
+const STABLE_NEEDED = 2;    // consecutive agreeing checks (~0.4 second)
+const EDGE_MIN = 0.020;     // print-like fine detail, only checked below HIGH_CONF
 const SKIN_MAX = 0.80;      // skin-coloured share of centre that vetoes a read
 const IMG = 224, SAMPLE = 64;
 
@@ -206,7 +206,7 @@ async function mlTick() {
 
 // ---- presentation tracking: a note counts once per showing
 let running = false, lastConfirmedAt = 0, showing = false, showingDone = false;
-let lastAnswer = '', total = 0, count = 0, stack = [];
+let lastAnswer = '', lastAnnouncedValue = null, total = 0, count = 0, stack = [];
 let sumMode = false, lastStats = null;
 const counts = {};
 
@@ -231,14 +231,46 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
+const MONTHS = ['जनवरी','फ़रवरी','मार्च','अप्रैल','मई','जून','जुलाई','अगस्त','सितंबर','अक्टूबर','नवंबर','दिसंबर'];
+const DAILY_KEY = 'note-app-daily', CORR_KEY = 'note-app-corrections';
+function todayKey() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function loadDaily() {
+  try {
+    const j = JSON.parse(localStorage.getItem(DAILY_KEY) || '{}');
+    if (j && j.date === todayKey()) { j.byValue = j.byValue || {}; return j; }
+  } catch (e) {}
+  return { date: todayKey(), total: 0, count: 0, byValue: {} };
+}
+let daily = loadDaily();
+function saveDaily() { try { localStorage.setItem(DAILY_KEY, JSON.stringify(daily)); } catch (e) {} }
+function loadCorr() { try { return JSON.parse(localStorage.getItem(CORR_KEY) || '[]'); } catch (e) { return []; } }
+let corrections = loadCorr();
+function saveCorr() { try { localStorage.setItem(CORR_KEY, JSON.stringify(corrections.slice(-200))); } catch (e) {} }
+function breakdownOf(by) {
+  const parts = [];
+  VALUES.slice().sort((x, y) => y - x).forEach(v => { if (by[v]) parts.push(by[v] + ' नोट ' + HI_KA[v]); });
+  return parts.join(', ');
+}
+function dailyText() {
+  if (!daily.count) return 'आज अभी कुछ नहीं जुड़ा।';
+  const d = new Date();
+  return 'आज ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + ' का कुल ' + daily.total + ' रुपये, ' + daily.count + ' नोट। ' + breakdownOf(daily.byValue) + '।';
+}
 function announce(value) {
   lastAnswer = HI[value];
+  lastAnnouncedValue = value;
   say(HI[value] + '।');
   buzz(value);
 }
 function addNote(value) {
   total += value; count++; stack.push(value);
   counts[value] = (counts[value] || 0) + 1;
+  lastAnnouncedValue = value;
+  if (daily.date !== todayKey()) daily = { date: todayKey(), total: 0, count: 0, byValue: {} };
+  daily.total += value; daily.count++; daily.byValue[value] = (daily.byValue[value] || 0) + 1; saveDaily();
   lastAnswer = HI[value] + ' जोड़ा। कुल ' + total + ' रुपये, ' + count + ' नोट।';
   say(lastAnswer);
   buzz(value);
@@ -263,20 +295,18 @@ function buzz(value) {
   navigator.vibrate(p);
 }
 
-// ---- hold / light guidance. Speaks only when no answer came for a while.
-let lastGuideAt = 0, darkFrames = 0, weakFrames = 0;
+// ---- guidance. "पक्का नहीं" is said once per attempt and then stays quiet
+// until the view changes (weak signal gone for a while, or a note is read).
+let darkFrames = 0, weakFrames = 0, rejectSpoken = false;
 function guidanceTick() {
-  const now = Date.now();
-  if (mlNote) { darkFrames = 0; weakFrames = 0; return; }
+  if (mlNote) { darkFrames = 0; weakFrames = 0; rejectSpoken = false; return; }
+  if (mlWeak) weakFrames++; else { weakFrames = 0; rejectSpoken = false; }
   const bright = lastStats ? lastStats.bright : 128;
   darkFrames = bright < 45 ? darkFrames + 1 : 0;
-  weakFrames = mlWeak ? weakFrames + 1 : 0;
-  if (now - lastSaidAt < 2500) return;
-  if (darkFrames > 15 && !torchOn && now - lastGuideAt > 15000) {
-    say('रोशनी कम है। ऊपर वाला बटन दबाकर टॉर्च चालू करें।'); lastGuideAt = now; return;
-  }
-  if (weakFrames > 8 && now - lastGuideAt > 6000) {
-    say('पक्का नहीं है। नोट सीधा, थोड़ा पास और स्थिर रखिए।'); lastGuideAt = now;
+  if (darkFrames === 10) autoTorch();
+  if (weakFrames === 10 && !rejectSpoken) {
+    rejectSpoken = true;
+    say('पक्का नहीं है। नोट सीधा रखिए।');
   }
 }
 
@@ -296,6 +326,7 @@ function diagnose() {
     parts.push('लगातार ' + d.streak + ' बार मिला');
     parts.push('अंतिम कारण: ' + d.why);
   }
+  parts.push('आज सुधारे ' + corrections.filter(function(c){return Date.now()-c.t<86400000}).length + ' बार');
   parts.push('आवाज़ का तरीका: ' + MODE_TXT[outMode]);
   const vs = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
   parts.push(vs.length ? ('हिंदी आवाज़ ' + (hindiVoice ? 'मिल गई' : 'नहीं मिली') + ', कुल ' + vs.length + ' आवाज़ें') : 'फ़ोन में कोई आवाज़ नहीं मिली');
@@ -335,18 +366,26 @@ let torchOn = false, torchTrack = null;
 function setupTorch(stream) {
   torchTrack = stream.getVideoTracks()[0];
   const caps = torchTrack.getCapabilities ? torchTrack.getCapabilities() : {};
-  if (caps.torch) torchBtn.style.display = 'block';
+  if (caps.torch) { torchAvailable = true; torchBtn.style.display = 'block'; }
   else setTimeout(() => sayOnce('इस फ़ोन पर टॉर्च नहीं चल सकती।', 60000), 6000);
 }
-torchBtn.addEventListener('click', async () => {
+let torchAvailable = false, autoTorchDone = false;
+async function setTorch(on, msg) {
+  if (!torchTrack) return;
   try {
-    await torchTrack.applyConstraints({ advanced: [{ torch: !torchOn }] });
-    torchOn = !torchOn;
-    torchBtn.textContent = torchOn ? 'टॉर्च बंद करें' : 'टॉर्च चालू करें';
+    await torchTrack.applyConstraints({ advanced: [{ torch: on }] });
+    torchOn = on;
+    torchBtn.textContent = on ? 'टॉर्च बंद करें' : 'टॉर्च चालू करें';
     torchBtn.setAttribute('aria-label', torchBtn.textContent);
-    say(torchOn ? 'टॉर्च चालू है' : 'टॉर्च बंद है');
-  } catch (e) { say('टॉर्च नहीं चल पाई।'); }
-});
+    if (msg) say(msg);
+  } catch (e) { if (msg) say('टॉर्च नहीं चल पाई।'); }
+}
+function autoTorch() {
+  if (!torchAvailable || torchOn || autoTorchDone) return;
+  autoTorchDone = true;
+  setTorch(true, 'रोशनी कम थी, टॉर्च चालू कर दी।');
+}
+torchBtn.addEventListener('click', () => setTorch(!torchOn, torchOn ? 'टॉर्च बंद है' : 'टॉर्च चालू है'));
 
 // ---- buttons
 const sumBtn = document.getElementById('sumBtn'), totBtn = document.getElementById('totBtn');
@@ -368,11 +407,24 @@ repBtn.addEventListener('click', () => {
   else say('अभी कोई नोट नहीं पहचाना। नोट कैमरे के सामने सीधा रखिए।', true);
 });
 undoBtn.addEventListener('click', () => {
-  if (!stack.length) { say('हटाने के लिए कुछ नहीं है।', true); return; }
+  if (!stack.length) {
+    if (lastAnnouncedValue) {
+      corrections.push({ v: lastAnnouncedValue, t: Date.now() }); saveCorr();
+      say('ठीक है, ' + HI[lastAnnouncedValue] + ' गलत मान लिया। जाँच में दर्ज कर दिया।', true);
+    } else {
+      say('अभी कुछ जोड़ा नहीं है, हटाने के लिए कुछ नहीं।', true);
+    }
+    return;
+  }
   const v = stack.pop();
   total -= v; count--; counts[v] = Math.max(0, (counts[v] || 1) - 1);
-  say('पिछला नोट हटाया। ' + totalText(), true);
+  if (daily.date !== todayKey()) daily = { date: todayKey(), total: 0, count: 0, byValue: {} };
+  if (daily.byValue[v]) { daily.byValue[v] = Math.max(0, daily.byValue[v] - 1); daily.total = Math.max(0, daily.total - v); daily.count = Math.max(0, daily.count - 1); saveDaily(); }
+  corrections.push({ v: v, t: Date.now() }); saveCorr();
+  say('गलत बताया, हटा दिया। ' + totalText(), true);
 });
+const dailyBtn = document.getElementById('dailyBtn');
+dailyBtn.addEventListener('click', () => say(dailyText(), true));
 rstBtn.addEventListener('click', () => {
   total = 0; count = 0; stack = []; VALUES.forEach(v => { counts[v] = 0; });
   say('कुल शून्य किया।', true);
