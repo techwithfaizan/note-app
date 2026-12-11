@@ -2,7 +2,8 @@
  * Fail-closed recognizer: only a note the trained model confirms is ever
  * announced or counted. There is NO colour/brightness rule that can name a
  * denomination on its own, so skin, teeth, cloth or background can never be
- * read out as a note. Anything unconfirmed is spoken as "पक्का नहीं". */
+ * read out as a note. An unconfirmed attempt is silent: one short vibration,
+ * no speech. Speech is kept for a confirmed note and for the buttons. */
 'use strict';
 
 const VALUES = [10, 20, 50, 100, 200, 500, 2000];
@@ -342,7 +343,7 @@ startBtn.addEventListener('click', async () => {
   pickVoice();
   outMode = 'app';                 // always speak: silence is worse than a second voice
   applyMode(); showMode();
-  say('सावधान। यह अभी बीटा है। यह सिर्फ़ पक्का पहचानने पर बोलेगा, और जब पक्का न हो तो "पक्का नहीं" कहेगा। पैसे के फ़ैसले के लिए इसे अकेला भरोसा न बनाएँ। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने सीधा रखें।', true);
+  say('सावधान। यह अभी बीटा है। यह सिर्फ़ पक्का पहचानने पर बोलेगा। जब पक्का न हो तो चुप रहेगा, सिर्फ़ एक छोटी कंपन होगी। पैसे के फ़ैसले के लिए इसे अकेला भरोसा न बनाएँ। कैमरा खुल रहा है। नोट को पीछे वाले कैमरे के सामने सीधा रखें।', true);
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
