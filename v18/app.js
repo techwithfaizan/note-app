@@ -247,7 +247,24 @@ function loadDaily() {
   return { date: todayKey(), total: 0, count: 0, byValue: {} };
 }
 let daily = loadDaily();
-function saveDaily() { try { localStorage.setItem(DAILY_KEY, JSON.stringify(daily)); } catch (e) {} }
+const HIST_KEY = 'note-app-history';
+function loadHist() { try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch (e) { return []; } }
+let hist = loadHist();
+function saveDaily() {
+  try { localStorage.setItem(DAILY_KEY, JSON.stringify(daily)); } catch (e) {}
+  try {
+    hist = hist.filter(function (h) { return h.date !== daily.date; });
+    hist.push({ date: daily.date, total: daily.total, count: daily.count, byValue: daily.byValue });
+    hist.sort(function (x, y) { return x.date < y.date ? -1 : 1; });
+    localStorage.setItem(HIST_KEY, JSON.stringify(hist.slice(-30)));
+  } catch (e) {}
+}
+function dayText(h, idx) {
+  if (!h || !h.count) return (idx === 0 ? 'आज' : idx === 1 ? 'कल' : h.date) + ' कुछ नहीं जुड़ा।';
+  const parts = h.date.split('-');
+  const label = idx === 0 ? 'आज ' : idx === 1 ? 'कल ' : '';
+  return label + Number(parts[2]) + ' ' + MONTHS[Number(parts[1]) - 1] + ' का कुल ' + h.total + ' रुपये, ' + h.count + ' नोट। ' + breakdownOf(h.byValue) + '।';
+}
 function loadCorr() { try { return JSON.parse(localStorage.getItem(CORR_KEY) || '[]'); } catch (e) { return []; } }
 let corrections = loadCorr();
 function saveCorr() { try { localStorage.setItem(CORR_KEY, JSON.stringify(corrections.slice(-200))); } catch (e) {} }
@@ -427,7 +444,17 @@ undoBtn.addEventListener('click', () => {
   say('गलत बताया, हटा दिया। ' + totalText(), true);
 });
 const dailyBtn = document.getElementById('dailyBtn');
-dailyBtn.addEventListener('click', () => say(dailyText(), true));
+let dayIdx = 0, dayIdxAt = 0;
+dailyBtn.addEventListener('click', () => {
+  const now = Date.now();
+  if (now - dayIdxAt > 7000) dayIdx = 0; else dayIdx++;
+  dayIdxAt = now;
+  if (dayIdx === 0) { say(dailyText(), true); return; }
+  const days = hist.slice().sort(function (x, y) { return x.date < y.date ? 1 : -1; }).filter(function (h) { return h.date !== todayKey(); });
+  const h = days[dayIdx - 1];
+  if (!h) { say('इससे पहले का कोई हिसाब नहीं है।', true); dayIdx = 0; return; }
+  say(dayText(h, dayIdx), true);
+});
 rstBtn.addEventListener('click', () => {
   total = 0; count = 0; stack = []; VALUES.forEach(v => { counts[v] = 0; });
   say('कुल शून्य किया।', true);
